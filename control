@@ -1,0 +1,8 @@
+Package: com.tien0246.liveoffsetpatcher
+Name: liveoffsetpatcher
+Version: 1.0.0
+Architecture: iphoneos-arm
+Description: An awesome tweak!
+Maintainer: tine0246
+Author: tien0246
+Section: Tweaks
