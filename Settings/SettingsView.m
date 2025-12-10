@@ -40,7 +40,7 @@ static void * const kComponentViewAssociatedKey = (void *)&kComponentViewAssocia
     }
     return comp;
 }
-+ (instancetype)switchComponentWithTitle:(NSString *)title key:(nullable NSString *)key initial:(BOOL)initial changeHandler:(nullable SwitchChangeHandler)handler {
++ (instancetype)switchComponentWithTitle:(NSString *)title key:(nullable NSString *)key initial:(BOOL)initial changeHandler:(nullable SwitchChangeHandler)handler deleteActionHandler:(nullable ButtonActionHandler)deleteHandler {
     MenuComponent *comp = [[MenuComponent alloc] init];
     comp.type = MenuComponentTypeSwitch;
     comp.title = title;
@@ -51,6 +51,7 @@ static void * const kComponentViewAssociatedKey = (void *)&kComponentViewAssocia
         comp.switchValue = initial;
     }
     comp.switchChangeHandler = handler;
+    comp.deleteActionHandler = deleteHandler;
     return comp;
 }
 + (instancetype)sliderWithSwitchComponentWithTitle:(NSString *)title key:(nullable NSString *)key min:(CGFloat)min max:(CGFloat)max initial:(CGFloat)initial switchInitial:(BOOL)switchInitial {
@@ -155,6 +156,50 @@ static void * const kComponentViewAssociatedKey = (void *)&kComponentViewAssocia
     comp.actionHandler = handler;
     return comp;
 }
+
++ (instancetype)doubleTextInputComponentWithTitle1:(NSString *)title1
+                                              key1:(nullable NSString *)key1
+                                      placeholder1:(NSString *)placeholder1
+                                          initial1:(NSString *)initial1
+                                    changeHandler1:(nullable TextChangeHandler)handler1
+                                            title2:(NSString *)title2
+                                              key2:(nullable NSString *)key2
+                                      placeholder2:(NSString *)placeholder2
+                                          initial2:(NSString *)initial2
+                                    changeHandler2:(nullable TextChangeHandler)handler2 {
+    MenuComponent *comp = [[MenuComponent alloc] init];
+    comp.type = MenuComponentTypeDoubleTextInput;
+
+    comp.title = title1;
+    comp.key = key1;
+    comp.placeholder = placeholder1;
+    comp.textChangeHandler = handler1;
+    if (key1 && [[NSUserDefaults standardUserDefaults] objectForKey:key1]) {
+        comp.currentText = [[NSUserDefaults standardUserDefaults] stringForKey:key1];
+    } else {
+        comp.currentText = initial1;
+    }
+
+    comp.title2 = title2;
+    comp.key2 = key2;
+    comp.placeholder2 = placeholder2;
+    comp.textChangeHandler2 = handler2;
+    if (key2 && [[NSUserDefaults standardUserDefaults] objectForKey:key2]) {
+        comp.currentText2 = [[NSUserDefaults standardUserDefaults] stringForKey:key2];
+    } else {
+        comp.currentText2 = initial2;
+    }
+
+    return comp;
+}
+
++ (instancetype)infoLabelComponentWithLeftText:(NSString *)leftText rightText:(NSString *)rightText {
+    MenuComponent *comp = [[MenuComponent alloc] init];
+    comp.type = MenuComponentTypeInfoLabel;
+    comp.title = leftText;
+    comp.rightTitle = rightText;
+    return comp;
+}
 @end
 
 @implementation MenuTab
@@ -182,6 +227,7 @@ static void * const kComponentViewAssociatedKey = (void *)&kComponentViewAssocia
 @property (nonatomic, weak, nullable) MenuComponent *activeDropdownComponent;
 @property (nonatomic, assign) ThemeIdentifier currentAppliedThemeIdentifier;
 @property (nonatomic, strong) NSDictionary<NSString *, id> *currentThemeStyle;
+@property (nonatomic, weak, nullable) UITextField *activeTextField;
 @end
 
 @implementation SettingsView
@@ -224,13 +270,27 @@ static SettingsView *instance = nil;
         [self setupCreditsLabel];
         [self setupTabControl];
         [self setupScrollView];
-        [self setupGestures];
         if (CGPointEqualToPoint(_lastKnownContainerCenter, CGPointZero)) {
             _lastKnownContainerCenter = _containerView.center;
         }
         [self setupCustomGestureToShow];
+        
+        CGFloat menuOpacity = [[NSUserDefaults standardUserDefaults] floatForKey:@"MenuOpacity"];
+        if (menuOpacity == 0) {
+            menuOpacity = 1.0;
+            [[NSUserDefaults standardUserDefaults] setFloat:menuOpacity forKey:@"MenuOpacity"];
+            [[NSUserDefaults standardUserDefaults] synchronize];
+        }
+        self.containerView.alpha = menuOpacity;
+
+        [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(keyboardWillShow:) name:UIKeyboardWillShowNotification object:nil];
+        [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(keyboardWillHide:) name:UIKeyboardWillHideNotification object:nil];
     }
     return self;
+}
+
+- (void)dealloc {
+    [[NSNotificationCenter defaultCenter] removeObserver:self];
 }
 
 - (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection {
@@ -487,6 +547,10 @@ static SettingsView *instance = nil;
             componentHeight = MAX(kDefaultComponentHeight / 2, tempLabel.frame.size.height + 10);
         } else if (comp.type == MenuComponentTypeTextInput) {
              componentHeight = 60;
+        } else if (comp.type == MenuComponentTypeDoubleTextInput) {
+             componentHeight = 60;
+        } else if (comp.type == MenuComponentTypeInfoLabel) {
+             componentHeight = 24;
         } else if (comp.type == MenuComponentTypeButton) {
             componentHeight = 44;
         }
@@ -515,6 +579,10 @@ static SettingsView *instance = nil;
             return [self createDropdownViewForComponent:comp];
         case MenuComponentTypeTextInput:
             return [self createTextInputViewForComponent:comp];
+        case MenuComponentTypeDoubleTextInput:
+            return [self createDoubleTextInputViewForComponent:comp];
+        case MenuComponentTypeInfoLabel:
+            return [self createInfoLabelViewForComponent:comp];
         case MenuComponentTypeButton:
             return [self createButtonViewForComponent:comp];
         default:
@@ -544,6 +612,19 @@ static SettingsView *instance = nil;
 - (UIView *)createSwitchViewForComponent:(MenuComponent *)comp {
     UIView *rootView = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 0, kDefaultComponentHeight)];
     UILabel *titleLabel = [self createTitleLabelWithText:comp.title]; [rootView addSubview:titleLabel];
+    
+    if (comp.deleteActionHandler) {
+        UIButton *deleteButton = [UIButton buttonWithType:UIButtonTypeSystem];
+        CGFloat iconPointSize = 30;
+        UIImageSymbolConfiguration *config = [UIImageSymbolConfiguration configurationWithPointSize:iconPointSize * 0.8 weight:UIImageSymbolWeightRegular];
+        [deleteButton setImage:[UIImage systemImageNamed:@"trash.circle.fill" withConfiguration:config] forState:UIControlStateNormal];
+        deleteButton.backgroundColor = [UIColor clearColor]; 
+        deleteButton.tintColor = self.currentThemeStyle[@"secondaryText"];
+        [deleteButton addTarget:self action:@selector(deleteButtonTapped:) forControlEvents:UIControlEventTouchUpInside];
+        objc_setAssociatedObject(deleteButton, kMenuComponentAssociatedKey, comp, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        [rootView addSubview:deleteButton];
+    }
+
     UISwitch *sw = [[UISwitch alloc] init]; sw.on = comp.switchValue;
     sw.onTintColor = self.currentThemeStyle[@"switchOnTint"];
     [sw addTarget:self action:@selector(switchValueChanged:) forControlEvents:UIControlEventValueChanged];
@@ -652,10 +733,63 @@ static SettingsView *instance = nil;
     textField.backgroundColor = self.currentThemeStyle[@"textFieldBackground"];
     textField.textColor = self.currentThemeStyle[@"secondaryText"];
     textField.font = [UIFont systemFontOfSize:14];
-    [textField addTarget:self action:@selector(textFieldDidChange:) forControlEvents:UIControlEventEditingChanged];
+    textField.delegate = self;
+    [textField addTarget:self action:@selector(textFieldEditingDidEnd:) forControlEvents:UIControlEventEditingDidEnd];
     objc_setAssociatedObject(textField, kMenuComponentAssociatedKey, comp, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     [rootView addSubview:textField];
     
+    return rootView;
+}
+
+- (UIView *)createDoubleTextInputViewForComponent:(MenuComponent *)comp {
+    UIView *rootView = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 0, 60)];
+
+    UITextField *textField1 = [[UITextField alloc] init];
+    textField1.placeholder = comp.placeholder;
+    textField1.text = comp.currentText;
+    textField1.borderStyle = UITextBorderStyleRoundedRect;
+    textField1.backgroundColor = self.currentThemeStyle[@"textFieldBackground"];
+    textField1.textColor = self.currentThemeStyle[@"secondaryText"];
+    textField1.font = [UIFont systemFontOfSize:14];
+    textField1.delegate = self;
+    [textField1 addTarget:self action:@selector(textFieldEditingDidEnd:) forControlEvents:UIControlEventEditingDidEnd];
+    objc_setAssociatedObject(textField1, kMenuComponentAssociatedKey, comp, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    [rootView addSubview:textField1];
+
+    UITextField *textField2 = [[UITextField alloc] init];
+    textField2.placeholder = comp.placeholder2;
+    textField2.text = comp.currentText2;
+    textField2.borderStyle = UITextBorderStyleRoundedRect;
+    textField2.backgroundColor = self.currentThemeStyle[@"textFieldBackground"];
+    textField2.textColor = self.currentThemeStyle[@"secondaryText"];
+    textField2.font = [UIFont systemFontOfSize:14];
+    textField2.delegate = self;
+    [textField2 addTarget:self action:@selector(textFieldEditingDidEnd:) forControlEvents:UIControlEventEditingDidEnd];
+    objc_setAssociatedObject(textField2, kMenuComponentAssociatedKey, comp, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(textField2, "isSecondTextField", @(YES), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    [rootView addSubview:textField2];
+    
+    return rootView;
+}
+
+- (UIView *)createInfoLabelViewForComponent:(MenuComponent *)comp {
+    UIView *rootView = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 0, 20)];
+
+    UILabel *leftLabel = [[UILabel alloc] init];
+    leftLabel.text = comp.title;
+    leftLabel.textColor = self.currentThemeStyle[@"secondaryText"];
+    leftLabel.font = [UIFont systemFontOfSize:14 weight:UIFontWeightRegular];
+    leftLabel.textAlignment = NSTextAlignmentLeft;
+    objc_setAssociatedObject(leftLabel, kMenuComponentAssociatedKey, comp, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    [rootView addSubview:leftLabel];
+
+    UILabel *rightLabel = [[UILabel alloc] init];
+    rightLabel.text = comp.rightTitle;
+    rightLabel.textColor = self.currentThemeStyle[@"secondaryText"];
+    rightLabel.font = [UIFont systemFontOfSize:14 weight:UIFontWeightRegular];
+    rightLabel.textAlignment = NSTextAlignmentRight;
+    [rootView addSubview:rightLabel];
+
     return rootView;
 }
 
@@ -693,7 +827,6 @@ static SettingsView *instance = nil;
         componentRootView.frame = rootFrame;
         MenuComponent *comp = nil;
         
-        // Find associated component
         if(objc_getAssociatedObject(componentRootView, kComponentViewAssociatedKey)) {
              comp = objc_getAssociatedObject(componentRootView, kComponentViewAssociatedKey);
         } else {
@@ -710,11 +843,27 @@ static SettingsView *instance = nil;
         if (!comp) continue;
 
         if (comp.type == MenuComponentTypeSwitch) {
-            UILabel *titleL = nil; UISwitch *sw = nil;
-            for(UIView *v in componentRootView.subviews) { if([v isKindOfClass:[UILabel class]]) titleL = (UILabel*)v; if([v isKindOfClass:[UISwitch class]]) sw = (UISwitch*)v; }
+            UILabel *titleL = nil; UISwitch *sw = nil; UIButton *deleteBtn = nil;
+            for(UIView *v in componentRootView.subviews) { 
+                if([v isKindOfClass:[UILabel class]]) titleL = (UILabel*)v; 
+                if([v isKindOfClass:[UISwitch class]]) sw = (UISwitch*)v;
+                if([v isKindOfClass:[UIButton class]]) {
+                    deleteBtn = (UIButton*)v;
+                }
+            }
             if(titleL && sw){
                 CGFloat swWidth = sw.intrinsicContentSize.width;
-                titleL.frame = CGRectMake(0, 0, usableWidth - swWidth - 8, componentRootView.bounds.size.height);
+                CGFloat leftOffset = 0;
+                if (deleteBtn) {
+                    CGFloat btnWidth = 30; 
+                    deleteBtn.frame = CGRectMake(0, (componentRootView.bounds.size.height - btnWidth) / 2, btnWidth, btnWidth);
+                    leftOffset = btnWidth + 8;
+
+                    UIImageSymbolConfiguration *config = [UIImageSymbolConfiguration configurationWithPointSize:btnWidth * 0.8 weight:UIImageSymbolWeightRegular];
+                    [deleteBtn setImage:[UIImage systemImageNamed:@"trash.circle.fill" withConfiguration:config] forState:UIControlStateNormal];
+                }
+                
+                titleL.frame = CGRectMake(leftOffset, 0, usableWidth - swWidth - 8 - leftOffset, componentRootView.bounds.size.height);
                 sw.center = CGPointMake(usableWidth - swWidth / 2, componentRootView.bounds.size.height / 2);
             }
         } else if (comp.type == MenuComponentTypeSlider) {
@@ -775,6 +924,42 @@ static SettingsView *instance = nil;
                 titleL.frame = CGRectMake(0, 0, usableWidth, 20);
                 textF.frame = CGRectMake(0, 22, usableWidth, 34);
             }
+        } else if (comp.type == MenuComponentTypeDoubleTextInput) {
+            UITextField *textField1 = nil;
+            UITextField *textField2 = nil;
+            for (UIView *v in componentRootView.subviews) {
+                if ([v isKindOfClass:[UITextField class]]) {
+                    if (objc_getAssociatedObject(v, "isSecondTextField")) {
+                        textField2 = (UITextField *)v;
+                    } else {
+                        textField1 = (UITextField *)v;
+                    }
+                }
+            }
+            if (textField1 && textField2) {
+                CGFloat spacing = 8;
+                CGFloat totalWidth = usableWidth - spacing;
+                CGFloat width1 = totalWidth * 0.3;
+                CGFloat width2 = totalWidth * 0.7;
+                textField1.frame = CGRectMake(0, (componentRootView.bounds.size.height - 34)/2, width1, 34);
+                textField2.frame = CGRectMake(width1 + spacing, (componentRootView.bounds.size.height - 34)/2, width2, 34);
+            }
+        } else if (comp.type == MenuComponentTypeInfoLabel) {
+            UILabel *leftLabel = nil;
+            UILabel *rightLabel = nil;
+            for (UIView *v in componentRootView.subviews) {
+                if ([v isKindOfClass:[UILabel class]]) {
+                    if (((UILabel *)v).textAlignment == NSTextAlignmentLeft) {
+                        leftLabel = (UILabel *)v;
+                    } else {
+                        rightLabel = (UILabel *)v;
+                    }
+                }
+            }
+            if (leftLabel && rightLabel) {
+                leftLabel.frame = CGRectMake(0, 0, usableWidth / 2, componentRootView.bounds.size.height);
+                rightLabel.frame = CGRectMake(usableWidth / 2, 0, usableWidth / 2, componentRootView.bounds.size.height);
+            }
         } else if (comp.type == MenuComponentTypeButton) {
             UIButton *button = nil;
             for (UIView *subview in componentRootView.subviews) {
@@ -797,9 +982,21 @@ static SettingsView *instance = nil;
     }
 }
 
+- (void)deleteButtonTapped:(UIButton *)sender {
+    MenuComponent *component = objc_getAssociatedObject(sender, kMenuComponentAssociatedKey);
+    if (component && component.deleteActionHandler) {
+        component.deleteActionHandler();
+    }
+}
+
 - (void)sliderValueChanged:(UISlider *)sender {
     MenuComponent *comp = objc_getAssociatedObject(sender, kMenuComponentAssociatedKey); if (!comp) return;
     CGFloat newValue = roundf(sender.value * 100) / 100; sender.value = newValue; comp.currentValue = newValue;
+
+    if ([comp.key isEqualToString:@"MenuOpacity"]) {
+        self.containerView.alpha = newValue;
+    }
+
     UIView *sliderContainerView = sender.superview;
     for (UIView *subview in sliderContainerView.subviews) {
         if ([subview isKindOfClass:[UITextField class]]) {
@@ -849,14 +1046,25 @@ static SettingsView *instance = nil;
     }
 }
 
-- (void)textFieldDidChange:(UITextField *)textField {
+- (void)textFieldEditingDidEnd:(UITextField *)textField {
     MenuComponent *comp = objc_getAssociatedObject(textField, kMenuComponentAssociatedKey);
     if (!comp) return;
-    comp.currentText = textField.text;
-    if (comp.textChangeHandler) {
-        comp.textChangeHandler(textField.text);
+
+    BOOL isSecond = [objc_getAssociatedObject(textField, "isSecondTextField") boolValue];
+
+    if (isSecond) {
+        comp.currentText2 = textField.text;
+        if (comp.textChangeHandler2) {
+            comp.textChangeHandler2(textField.text);
+        }
+    } else {
+        comp.currentText = textField.text;
+        if (comp.textChangeHandler) {
+            comp.textChangeHandler(textField.text);
+        }
     }
-    if (comp.key) {
+
+    if (comp.key || comp.key2) {
         [self syncComponentToUserDefaults:comp];
     }
 }
@@ -973,9 +1181,13 @@ static SettingsView *instance = nil;
         _containerView.center = CGPointMake(self.bounds.size.width/2, self.bounds.size.height/2);
     }
     self.lastKnownContainerCenter = _containerView.center;
-    self.alpha = 0; _containerView.transform = CGAffineTransformMakeScale(0.9, 0.9); _containerView.alpha = 0.5;
+    self.alpha = 0; _containerView.transform = CGAffineTransformMakeScale(0.9, 0.9); _containerView.alpha = 1.0;
+    
+    CGFloat menuOpacity = [[NSUserDefaults standardUserDefaults] floatForKey:@"MenuOpacity"];
+    if (menuOpacity == 0) { menuOpacity = 1.0; }
+    
     [UIView animateWithDuration:kDefaultAnimationDuration delay:0 usingSpringWithDamping:0.75 initialSpringVelocity:0.5 options:UIViewAnimationOptionCurveEaseInOut animations:^{
-        self.alpha = 1; self->_containerView.transform = CGAffineTransformIdentity; self->_containerView.alpha = 1.0;
+        self.alpha = 1; self->_containerView.transform = CGAffineTransformIdentity; self->_containerView.alpha = menuOpacity;
     } completion:nil];
 }
 
@@ -994,25 +1206,10 @@ static SettingsView *instance = nil;
     UIView *targetView = self.containerView; CGPoint translation = [pan translationInView:self];
     if (pan.state == UIGestureRecognizerStateChanged) {
         CGPoint newCenter = CGPointMake(self.lastKnownContainerCenter.x + translation.x, self.lastKnownContainerCenter.y + translation.y);
-        CGFloat cW = targetView.bounds.size.width; CGFloat cH = targetView.bounds.size.height;
-        CGFloat pW = self.bounds.size.width; CGFloat pH = self.bounds.size.height;
-        newCenter.x = MAX(cW/2, MIN(pW - cW/2, newCenter.x)); newCenter.y = MAX(cH/2, MIN(pH - cH/2, newCenter.y));
         targetView.center = newCenter;
     } else if (pan.state == UIGestureRecognizerStateEnded || pan.state == UIGestureRecognizerStateCancelled) {
         self.lastKnownContainerCenter = targetView.center; self.hasBeenDraggedOrInitiallyPositioned = YES;
     }
-}
-
-- (void)handleTapOutside:(UITapGestureRecognizer *)tap {
-    CGPoint location = [tap locationInView:self];
-    if (self.pickerContainerView && CGRectContainsPoint(self.pickerContainerView.frame, location)) { return; }
-    if (!CGRectContainsPoint(self.containerView.frame, location)) { [self hide]; }
-}
-
-- (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer shouldReceiveTouch:(UITouch *)touch {
-    if (self.pickerContainerView && CGRectContainsPoint(self.pickerContainerView.frame, [touch locationInView:self])) { return NO; }
-    if (gestureRecognizer == self.gestureRecognizers.lastObject && [gestureRecognizer isKindOfClass:[UITapGestureRecognizer class]]) { return touch.view == self; }
-    return YES;
 }
 
 - (void)syncComponentToUserDefaults:(MenuComponent *)comp {
@@ -1027,6 +1224,14 @@ static SettingsView *instance = nil;
         case MenuComponentTypeTextInput:
              if(comp.textChangeHandler == nil){
                 [[NSUserDefaults standardUserDefaults] setObject:comp.currentText forKey:comp.key];
+            }
+            break;
+        case MenuComponentTypeDoubleTextInput:
+            if (comp.key && comp.textChangeHandler == nil) {
+                [[NSUserDefaults standardUserDefaults] setObject:comp.currentText forKey:comp.key];
+            }
+            if (comp.key2 && comp.textChangeHandler2 == nil) {
+                [[NSUserDefaults standardUserDefaults] setObject:comp.currentText2 forKey:comp.key2];
             }
             break;
         default:
@@ -1091,6 +1296,62 @@ static SettingsView *instance = nil;
 - (void)hideViewFromCapture:(BOOL)hide {
     NSInteger mask = hide ? ((1 << 1) | (1 << 4)) : 0;
     [self.layer setValue:@(mask) forKey:@"disableUpdateMask"];
+}
+
+#pragma mark - Keyboard Handling
+
+- (void)keyboardWillShow:(NSNotification *)notification {
+    if (!self.activeTextField) return;
+
+    NSDictionary* info = [notification userInfo];
+    CGRect kbFrame = [[info objectForKey:UIKeyboardFrameEndUserInfoKey] CGRectValue];
+    
+    CGRect kbFrameInScrollView = [self.scrollView convertRect:kbFrame fromView:nil];
+
+    CGRect intersectionRect = CGRectIntersection(self.scrollView.bounds, kbFrameInScrollView);
+    CGFloat kbHeightInScrollView = intersectionRect.size.height;
+
+    UIEdgeInsets contentInsets = UIEdgeInsetsMake(0, 0, kbHeightInScrollView, 0);
+    self.scrollView.contentInset = contentInsets;
+    self.scrollView.scrollIndicatorInsets = contentInsets;
+
+    CGRect textFieldFrameInScrollView = [self.activeTextField.superview convertRect:self.activeTextField.frame toView:self.scrollView];
+    
+    CGRect visibleRect = self.scrollView.bounds;
+    visibleRect.size.height -= kbHeightInScrollView;
+
+    if (!CGRectContainsRect(visibleRect, textFieldFrameInScrollView)) {
+        CGPoint scrollPoint = CGPointMake(0, textFieldFrameInScrollView.origin.y - visibleRect.size.height + textFieldFrameInScrollView.size.height);
+        [self.scrollView setContentOffset:scrollPoint animated:YES];
+    }
+}
+
+- (void)keyboardWillHide:(NSNotification *)notification {
+    self.scrollView.contentInset = UIEdgeInsetsZero;
+    self.scrollView.scrollIndicatorInsets = UIEdgeInsetsZero;
+}
+
+#pragma mark - UITextFieldDelegate
+
+- (void)textFieldDidBeginEditing:(UITextField *)textField {
+    self.activeTextField = textField;
+}
+
+- (void)textFieldDidEndEditing:(UITextField *)textField {
+    self.activeTextField = nil;
+}
+
+- (BOOL)textFieldShouldReturn:(UITextField *)textField {
+    [textField resignFirstResponder];
+    return YES;
+}
+
+- (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
+    UIView *hitView = [super hitTest:point withEvent:event];
+    if (hitView == self) {
+        return nil;
+    }
+    return hitView;
 }
 
 @end

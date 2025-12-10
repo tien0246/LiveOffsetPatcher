@@ -97,4 +97,7 @@ public:
      * Returns hex string of the patch bytes
      */
     std::string get_PatchBytes() const;
+
+    const std::vector<uint8_t>& get_OrigCode() const { return _orig_code; }
+    const std::vector<uint8_t>& get_PatchCode() const { return _patch_code; }
 };

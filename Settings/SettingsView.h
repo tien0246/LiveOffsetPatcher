@@ -13,6 +13,8 @@ typedef NS_ENUM(NSInteger, MenuComponentType) {
     MenuComponentTypeDropdown,
     MenuComponentTypeThemeSelector,
     MenuComponentTypeTextInput,
+    MenuComponentTypeDoubleTextInput,
+    MenuComponentTypeInfoLabel,
     MenuComponentTypeButton
 };
 
@@ -58,8 +60,16 @@ typedef void (^DropdownChangeHandler)(NSInteger selectedIndex);
 @property (nonatomic, copy, nullable) TextChangeHandler textChangeHandler;
 @property (nonatomic, copy, nullable) ButtonActionHandler actionHandler;
 
+@property (nonatomic, strong, nullable) NSString *title2;
+@property (nonatomic, strong, nullable) NSString *key2;
+@property (nonatomic, strong, nullable) NSString *placeholder2;
+@property (nonatomic, strong, nullable) NSString *currentText2;
+@property (nonatomic, copy, nullable) TextChangeHandler textChangeHandler2;
+@property (nonatomic, copy, nullable) ButtonActionHandler deleteActionHandler;
+@property (nonatomic, strong, nullable) NSString *rightTitle;
+
 + (instancetype)sliderComponentWithTitle:(NSString *)title key:(nullable NSString *)key min:(CGFloat)min max:(CGFloat)max initial:(CGFloat)initial;
-+ (instancetype)switchComponentWithTitle:(NSString *)title key:(nullable NSString *)key initial:(BOOL)initial changeHandler:(nullable SwitchChangeHandler)handler;
++ (instancetype)switchComponentWithTitle:(NSString *)title key:(nullable NSString *)key initial:(BOOL)initial changeHandler:(nullable SwitchChangeHandler)handler deleteActionHandler:(nullable ButtonActionHandler)deleteHandler;
 + (instancetype)sliderWithSwitchComponentWithTitle:(NSString *)title key:(nullable NSString *)key min:(CGFloat)min max:(CGFloat)max initial:(CGFloat)initial switchInitial:(BOOL)switchInitial;
 + (instancetype)labelComponentWithText:(NSString *)text;
 + (instancetype)labelComponentWithText:(NSString *)text
@@ -82,6 +92,19 @@ typedef void (^DropdownChangeHandler)(NSInteger selectedIndex);
 + (instancetype)buttonComponentWithTitle:(NSString *)title
                                      key:(nullable NSString *)key
                            actionHandler:(ButtonActionHandler)handler;
+
++ (instancetype)doubleTextInputComponentWithTitle1:(NSString *)title1
+                                              key1:(nullable NSString *)key1
+                                      placeholder1:(NSString *)placeholder1
+                                          initial1:(NSString *)initial1
+                                    changeHandler1:(nullable TextChangeHandler)handler1
+                                            title2:(NSString *)title2
+                                              key2:(nullable NSString *)key2
+                                      placeholder2:(NSString *)placeholder2
+                                          initial2:(NSString *)initial2
+                                    changeHandler2:(nullable TextChangeHandler)handler2;
+
++ (instancetype)infoLabelComponentWithLeftText:(NSString *)leftText rightText:(NSString *)rightText;
 @end
 
 @interface MenuTab : NSObject
@@ -89,7 +112,7 @@ typedef void (^DropdownChangeHandler)(NSInteger selectedIndex);
 @property (nonatomic, strong) NSMutableArray<MenuComponent *> *components;
 @end
 
-@interface SettingsView : UIView <MenuComponentDelegate, UIPickerViewDelegate, UIPickerViewDataSource>
+@interface SettingsView : UIView <MenuComponentDelegate, UIPickerViewDelegate, UIPickerViewDataSource, UITextFieldDelegate>
 @property (nonatomic, weak, nullable) id<MenuComponentDelegate> delegate;
 @property (nonatomic, strong) NSMutableArray<MenuTab *> *tabs;
 @property (nonatomic, assign) NSInteger selectedTabIndex;
@@ -112,6 +135,7 @@ typedef void (^DropdownChangeHandler)(NSInteger selectedIndex);
 - (ThemeIdentifier)currentThemeIdentifier;
 - (void)hideViewFromCapture:(BOOL)hide;
 - (void)updateValue:(id)value forKey:(NSString *)key;
+- (MenuComponent * _Nullable)findComponentForKey:(NSString *)key;
 @end
 
 NS_ASSUME_NONNULL_END
